@@ -17679,7 +17679,7 @@ index 0000000..5927d15
 +    vita_create_self(eboot.bin ${target_name} UNSAFE)
 +    set(_files)
 +    if(ARG_SCE_SYS)
-+        foreach(_f icon0.png livearea/contents/bg.png livearea/contents/startup.png livearea/contents/template.xml)
++        foreach(_f icon0.png livearea/contents/bg0.png livearea/contents/startup.png livearea/contents/template.xml)
 +            if(EXISTS "${ARG_SCE_SYS}/${_f}")
 +                list(APPEND _files FILE "${ARG_SCE_SYS}/${_f}" "sce_sys/${_f}")
 +            endif()

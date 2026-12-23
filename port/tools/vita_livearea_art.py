@@ -9,8 +9,8 @@ Text: the game's own FlareGothic Bold 42 (its compiled font, layers glow / outli
 Outputs (sce_sys layout):
   icon0.png                          128x128  the bubble: blue gem with the gold "3"
   pic0.png                           960x544  the boot / info picture
-  livearea/contents/bg.png           840x500  LiveArea background
-  livearea/contents/startup.png      280x158  the gate: the exact part of bg.png under it, so the gate shows no
+  livearea/contents/bg0.png           840x500  LiveArea background
+  livearea/contents/startup.png      280x158  the gate: the exact part of bg0.png under it, so the gate shows no
                                               picture of its own (the scene runs through it without a seam)
   livearea/contents/template.xml
 
@@ -294,7 +294,7 @@ def main():
     live = os.path.join(args.out, 'livearea', 'contents')
     os.makedirs(live, exist_ok=True)
     bg = compose(scene, logo, gem, badge, credit, 840, 500, GATE)
-    q = save8(bg, os.path.join(live, 'bg.png'))
+    q = save8(bg, os.path.join(live, 'bg0.png'))
     x, y, w, h = GATE
     q.crop((x, y, x + w, y + h)).save(os.path.join(live, 'startup.png'), optimize=True)  # the same pixels: no seam
     # pic0: the same picture at the screen's size; the gate area scaled the same way (no gate is drawn there).
@@ -313,7 +313,7 @@ def main():
     with open(os.path.join(live, 'template.xml'), 'w') as f:
         f.write('<?xml version="1.0" encoding="utf-8"?>\n\n'
                 '<livearea style="a1" format-ver="01.00" content-rev="1">\n'
-                '\t<livearea-background>\n\t\t<image>bg.png</image>\n\t</livearea-background>\n\n'
+                '\t<livearea-background>\n\t\t<image>bg0.png</image>\n\t</livearea-background>\n\n'
                 '\t<gate>\n\t\t<startup-image>startup.png</startup-image>\n\t</gate>\n'
                 '</livearea>\n')
     print('wrote', args.out)
