@@ -17589,10 +17589,10 @@ index 19f2ed0..e76ddd1 100644
          rexglue_switch_configure_target(${target_name} ${ARGN})
 diff --git a/sdk/cmake/rexglue_vita.cmake b/sdk/cmake/rexglue_vita.cmake
 new file mode 100644
-index 0000000..5927d15
+index 0000000..d4fe040
 --- /dev/null
 +++ b/sdk/cmake/rexglue_vita.cmake
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,119 @@
 +#==========================================================
 +# rexglue_vita.cmake - PS Vita (VitaSDK)
 +#
@@ -17684,6 +17684,10 @@ index 0000000..5927d15
 +                list(APPEND _files FILE "${ARG_SCE_SYS}/${_f}" "sce_sys/${_f}")
 +            endif()
 +        endforeach()
++        # bj3-vita (2026-12-23): the boot picture too (made by tools/vita_livearea_art.py, never packed before)
++        if(EXISTS "${ARG_SCE_SYS}/pic0.png")
++            list(APPEND _files FILE "${ARG_SCE_SYS}/pic0.png" "sce_sys/pic0.png")
++        endif()
 +    endif()
 +    # bj3-vita (2026-12-21): the trophy pack ships in the package (the user: other ports ship theirs with the games' art), so VitaShell
 +    # installs it with the app and no copy by hand is needed. Made once by trophies_vita.cpp on a console (ux0:data/bejeweled3/trophy);
