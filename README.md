@@ -212,6 +212,8 @@ To play:
 - [NoTrpDrm](https://github.com/Rinnegatamante/NoTrpDrm), only for trophies.
 
 To make the game data: a Linux PC with Python 3 (with NumPy and Pillow), ffmpeg and `rsvg-convert` (from librsvg).
+It needs about 2.5 GB of free memory. The script starts one texture worker per free GB; to choose the number yourself,
+start it as `DATA_JOBS=1 ./build.sh --data-only ...` (slower, least memory).
 
 To build the VPK yourself as well: also git, CMake, Ninja, clang, zstd, curl and the Python modules xxhash and zstandard.
 

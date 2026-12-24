@@ -1,8 +1,7 @@
 """Extracts an Xbox 360 STFS package (LIVE/PIRS/CON) into a folder.
 
-SA2 ships on XBLA as a LIVE package (content type 0x000D0000, the game) and a
-second LIVE package (content type 0x00000002, the "Battle" DLC). Both are
-read-only STFS volumes. This only reads; it never writes into the package.
+Bejeweled 3 ships on XBLA as one LIVE package (content type 0x000D0000), a
+read-only STFS volume. This only reads; it never writes into the package.
 
 Usage: python tools/stfs_extract.py <package> <out_dir> [--list]
 """
@@ -119,6 +118,10 @@ def main():
         while e['parent'] != -1:
             e = by_index[e['parent']]
             parts.append(e['name'])
+        # a name that could reach outside out_dir is refused (2026-12-24)
+        for n in parts:
+            if n in ('', '.', '..') or '/' in n or '\\' in n:
+                sys.exit(f'unexpected name in the package: {n!r}')
         return os.path.join(*reversed(parts))
 
     total = 0

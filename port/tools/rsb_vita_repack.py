@@ -395,17 +395,43 @@ def main():
                         os.path.join(args.dump, f'{name}#{li}_{names.get(li, "").replace(chr(92), "_")}.png'))
                     conv = False
                 if conv:
-                    jobs.append((gi, len(texes) - 1, part1[off:off + size], tw, th, pp, args.limit, args.force, args.view))
+                    jobs.append((gi, len(texes) - 1, off, size, tw, th, pp))  # its bytes are copied when it is handed out
         groups.append(dict(name=name, e=e, g=g, w=w, convert=convert, texes=texes, p1z=p1z, p1size=p1size, part1=part1))
     if args.dump:
         return
-    print(f'{len(jobs)} textures to convert in {sum(g["convert"] for g in groups)} groups', flush=True)
+    src_size = len(src)
+    del src  # (2026-12-24, GitHub issue #4: the groups are copies; the file itself is not needed any more)
+    print(f'{len(jobs)} textures to convert in {sum(g["convert"] for g in groups)} groups with {args.jobs} worker(s)',
+          flush=True)
     results = {}
+    # At most two textures per worker in flight (2026-12-24, GitHub issue #4): each texture's bytes are copied only when
+    # it is handed out. Before, every texture was copied up front (about 600 MB more) and all of them were queued at once.
+    # The results are the same: each texture is converted alone, and they are collected by (group, texture).
     with cf.ProcessPoolExecutor(args.jobs) as ex:
-        for k, (gi, ti, data, npitch, fmt, err) in enumerate(ex.map(convert_texture, jobs, chunksize=1)):
-            results[(gi, ti)] = (data, npitch, fmt, err)
-            if k % 100 == 0:
-                print(f'  {k}/{len(jobs)}', flush=True)
+        todo = iter(jobs)
+        busy = set()
+
+        def hand_out():
+            j = next(todo, None)
+            if j is None:
+                return False
+            gi, ti, off, size, tw, th, pp = j
+            busy.add(ex.submit(convert_texture, (gi, ti, groups[gi]['part1'][off:off + size], tw, th, pp, args.limit,
+                                                 args.force, args.view)))
+            return True
+        for _ in range(2 * args.jobs):
+            if not hand_out():
+                break
+        k = 0
+        while busy:
+            done, busy = cf.wait(busy, return_when=cf.FIRST_COMPLETED)
+            for f in done:
+                gi, ti, data, npitch, fmt, err = f.result()
+                results[(gi, ti)] = (data, npitch, fmt, err)
+                if k % 100 == 0:
+                    print(f'  {k}/{len(jobs)}', flush=True)
+                k += 1
+                hand_out()
     counts = {0: 0, 1: 0, 256: 0}
     for (gi, ti), (data, npitch, fmt, err) in sorted(results.items()):
         counts[fmt] += 1
@@ -482,7 +508,7 @@ def main():
     open(args.dst, 'wb').write(bytes(hdr) + bytes(body))
     before = sum(G['p1size'] for G in groups) / 2 ** 20
     after = sum(new_p1.values()) / 2 ** 20
-    print(f'textures unpacked: {before:.1f} -> {after:.1f} MB; file {len(src) / 2 ** 20:.1f} -> '
+    print(f'textures unpacked: {before:.1f} -> {after:.1f} MB; file {src_size / 2 ** 20:.1f} -> '
           f'{(len(hdr) + len(body)) / 2 ** 20:.1f} MB; wrote {args.dst}')
 
 

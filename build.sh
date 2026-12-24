@@ -12,7 +12,9 @@
 # Needs Linux with git, cmake, ninja, python3 (numpy, Pillow, xxhash, zstandard), clang, zstd, curl, ffmpeg and rsvg-convert.
 # --data-only needs only python3 (numpy, Pillow), ffmpeg and rsvg-convert.
 # VitaSDK is installed to ~/vitasdk if $VITASDK points nowhere. A step that is done is not repeated: after an error, fix the
-# cause and start the script again. BJ3_WORK: the work folder (default: work/ beside this script); JOBS: compile jobs.
+# cause and start the script again. BJ3_WORK: the work folder (default: work/ beside this script); JOBS: compile jobs;
+# DATA_JOBS: workers for the textures and sounds (default: one per GB of free memory, at most JOBS; DATA_JOBS=1 needs
+# about 2.5 GB).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PORT="$HERE"; [ -d "$HERE/port" ] && PORT="$HERE/port"
@@ -41,6 +43,12 @@ tools="python3 ffmpeg rsvg-convert" modules="numpy PIL"
 for t in $tools; do command -v "$t" > /dev/null || missing="$missing $t"; done
 for m in $modules; do python3 -c "import $m" 2> /dev/null || missing="$missing python3-$m"; done
 [ -z "$missing" ] || die "please install:$missing"
+# ffmpeg builds without some codecs exist (e.g. a distribution's "free" build): find out now, not after the long steps
+codecs="$(ffmpeg -hide_banner -decoders 2>/dev/null; ffmpeg -hide_banner -encoders 2>/dev/null)"
+for c in xma2 wmv3 wmav2 libx264 aac; do
+  printf '%s\n' "$codecs" | grep -q " $c " || missing="$missing $c"
+done
+[ -z "$missing" ] || die "your ffmpeg has no$missing (the game's sounds are XMA2, its intro movie WMV; the movie is made H.264 with libx264): install a full ffmpeg build"
 [ -e "$LOG/game.done" ] || [ -f "$PKG" ] || die "give the path of your Bejeweled 3 XBLA package: ./build.sh \"/path/to/the package\""
 [ -z "$PKG" ] || PKG="$(realpath "$PKG")"
 if [ $DATA_ONLY = 0 ]; then
@@ -118,9 +126,19 @@ fi
 
 # --- the game's data for the Vita ----------------------------------------------------------------------------------------
 G="$W/assets/game_root"; D="$OUT/bejeweled3"
-textures() { python3 "$PORT/tools/rsb_vita_repack.py" "$G/main.rsb" "$W/out/main_1.rsb" --view 0.75 --limit 60 --keep-tex FONTS --jobs "$JOBS"; }
+# One texture worker takes up to about 0.75 GB and the texture step's own process about 1.3 GB (2026-12-24, GitHub issue
+# #4: one worker per CPU core needed 8 GB and more, and the system stopped the build). So: one worker per GB that is free.
+if [ -z "${DATA_JOBS:-}" ]; then
+  free_mb=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null || echo 0)
+  DATA_JOBS=$(( (free_mb - 1500) / 1000 ))
+  [ "$DATA_JOBS" -le "$JOBS" ] || DATA_JOBS=$JOBS
+  [ "$DATA_JOBS" -ge 1 ] || DATA_JOBS=1
+  echo "   $((free_mb / 1024)) GB of memory free: $DATA_JOBS worker(s) for the textures and sounds (DATA_JOBS sets it)"
+  [ "$free_mb" -ge 2500 ] || echo "   WARNING: less than 2.5 GB of memory is free: close other programs if the textures step is stopped"
+fi
+textures() { python3 "$PORT/tools/rsb_vita_repack.py" "$G/main.rsb" "$W/out/main_1.rsb" --view 0.75 --limit 60 --keep-tex FONTS --jobs "$DATA_JOBS"; }
 controls() { python3 "$PORT/tools/rsb_vita_controls.py" "$W/out/main_1.rsb" "$W/out/main_2.rsb" && python3 "$PORT/tools/rsb_vita_strings.py" "$W/out/main_2.rsb"; }
-sounds() { python3 "$PORT/tools/rsb_vita_sounds.py" "$W/out/main_2.rsb" "$D/game_root/main.rsb" "$D/game_root/sounds.bin" --jobs "$JOBS"; }
+sounds() { python3 "$PORT/tools/rsb_vita_sounds.py" "$W/out/main_2.rsb" "$D/game_root/main.rsb" "$D/game_root/sounds.bin" --jobs "$DATA_JOBS"; }
 movie() { python3 "$PORT/tools/intro_vita.py" "$(find "$G" -iname intro.wmv | head -1)" "$D/game_root/intro_vita.mp4"; }
 # (the game makes most of these shaders itself while it runs: they can't be taken from its program file)
 shader_pack() { cp "$PORT/vita/vita_shaders.pack" "$D/"; }
