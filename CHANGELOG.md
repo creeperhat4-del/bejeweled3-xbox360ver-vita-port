@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.1
+
+**Faster**
+
+- Level changes: the next level's background is read in while the current level is played, so the stop when a level
+  ends is shorter.
+
+**Fixed**
+
+- The points that pop up after a match no longer show in the wrong colour or flicker between two colours.
+
 ## 1.2.0
 
 **New**

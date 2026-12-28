@@ -300,7 +300,7 @@ inline void Changes(uint8_t* base, uint32_t g, const uint32_t* before, std::vect
 }
 
 struct Key {
-  uint8_t b[1024];  // 2026-12-22: room for the font layers' colours
+  uint8_t b[1536];  // 2026-12-22: room for the font layers' colours; 2026-12-28: and their data's colours
   uint32_t n = 0;
   void Put(uint32_t v) { std::memcpy(b + n, &v, 4); n += 4; }
   void Guest(uint8_t* base, uint32_t a, uint32_t len) { CopyGuest(base, b + n, a, len); n += len; }
@@ -463,6 +463,11 @@ inline bool Draw(PPCContext& ctx, uint8_t* base, Original original) {
       const uint32_t c0 = REX_LOAD_U32(node + 8 + 124), c1 = REX_LOAD_U32(node + 8 + 128);
       key.Put(c1 != c0 ? 1u : 0u);
       if (c1 != c0) key.Guest(base, c1 - 16, 16);
+      // 2026-12-28: the layer data's colour multiply (+132) and add (+148), which the drawing reads too (82414A44..). The score
+      // numbers are tinted and faded there: without them a replay kept the colour of the recording ("wrong colour, flashing").
+      const uint32_t data = REX_LOAD_U32(node + 8 + 4);
+      if (!data) return false;
+      key.Guest(base, data + 132, 32);
     }
     if (!node) return false;
     key.Put(n);

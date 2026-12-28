@@ -1,5 +1,5 @@
 diff --git a/app/CMakeLists.txt b/app/CMakeLists.txt
-index 5e9b7b6..d7669c1 100644
+index 5e9b7b6..69d3d3e 100644
 --- a/app/CMakeLists.txt
 +++ b/app/CMakeLists.txt
 @@ -43,6 +43,13 @@ option(BEJEWELED3_NATIVE_RENDERER "Build the native Vulkan renderer (src/me)" OF
@@ -161,7 +161,7 @@ index 5e9b7b6..d7669c1 100644
 +    endif()
 +    set(BEJEWELED3_VITA_SCE_SYS "${CMAKE_CURRENT_SOURCE_DIR}/../tools/vita/sce_sys" CACHE PATH
 +        "LiveArea files of the VPK (port/vita/sce_sys)")
-+    rexglue_vita_add_vpk(bejeweled3 TITLE_ID BJWL00003 NAME "Bejeweled 3" VERSION "01.20"
++    rexglue_vita_add_vpk(bejeweled3 TITLE_ID BJWL00003 NAME "Bejeweled 3" VERSION "01.21"
 +        SCE_SYS "${BEJEWELED3_VITA_SCE_SYS}")
 +    # Fixed settings compiled in (port/vita/bejeweled3_vita_defaults.toml) and the player's default file, as on
 +    # the Switch (src/bejeweled3_app.h BuiltInConfig / DefaultConfigFile).
@@ -1033,7 +1033,7 @@ index f36eb8a..e29014c 100644
      h ^= p[i];
      h *= 0x100000001B3ull;
 diff --git a/app/src/bejeweled3_frame_hooks.cpp b/app/src/bejeweled3_frame_hooks.cpp
-index 34beba1..b95844a 100644
+index 34beba1..899ad98 100644
 --- a/app/src/bejeweled3_frame_hooks.cpp
 +++ b/app/src/bejeweled3_frame_hooks.cpp
 @@ -8,13 +8,20 @@
@@ -1143,7 +1143,7 @@ index 34beba1..b95844a 100644
      bejeweled3::render::OnPresented(frames);  // PC: the docked / handheld test toggles (the native ring calls it there)
      return;
    }
-@@ -229,3 +265,5103 @@ REX_HOOK_RAW(sub_822F5EB0) {  // D3DDevice_Swap
+@@ -229,3 +265,5146 @@ REX_HOOK_RAW(sub_822F5EB0) {  // D3DDevice_Swap
    me::native::SignalGuestProgress();
  #endif
  }
@@ -4892,26 +4892,38 @@ index 34beba1..b95844a 100644
 +  static const bool off = [] { std::FILE* f = std::fopen("ux0:data/bejeweled3/nobgprefetch.txt", "rb"); if (f) std::fclose(f); return f != nullptr; }();
 +  return off;
 +}
++// The next background's file (...\backgrounds\<place>\<place>.pam) of a board: the next of the 19 in the order of 82B0FFD8 (names at
++// 82B0FF80), as the hyperspace takes it (82A35BF8). Empty: none.
++static std::string Bj3NextBackgroundPath(uint8_t* base, uint32_t board) {
++  const uint32_t bg = BgLoad32(base, board + 10480), at = BgLoad32(base, board + 10476);
++  if (!bg || at >= 19) return {};
++  std::string path = GuestText(base, bg + 168, true);
++  for (int up = 0; up < 2; ++up) {
++    const size_t dir = path.find_last_of("\\/");
++    if (dir == std::string::npos) return {};
++    path.resize(dir);
++  }
++  std::string file;
++  for (uint32_t p = BgLoad32(base, 0x82B0FF80u + BgLoad32(base, 0x82B0FFD8u + (at + 1) % 19 * 4) * 4); *::rex::memory::GuestPtr(base, p); ++p) file += char(*::rex::memory::GuestPtr(base, p));
++  return path + "\\" + file.substr(0, file.rfind('.')) + "\\" + file;
++}
++uint32_t Bj3KeptAheadGroup(const char* name);  // bj3_kept_reads.h (SDK)
++void Bj3KeptDropAhead();
++uint64_t Bj3KeptAheadServed();
++void Bj3KeptAheadStats(char* out, size_t n);
 +// The hyperspace (829BC638: its state is about to change). State 1 lasts 1.6 s; the board takes its next background two states later (82A35BF8: the next of the 19
 +// in the order of 82B0FFD8, names at 82B0FF80), and waited for the card there. Everything that background needs is asked for here.
 +void Bj3HyperspaceState(PPCContext& ctx, uint8_t* base) {
 +  const uint32_t warp = ctx.r3.u32, board = BgLoad32(base, warp + 8172);
 +  if (ctx.r4.u32 != 1 || BgLoad32(base, warp + 172) == 1 || !board || BgPrefetchOff()) return;
-+  const uint32_t bg = BgLoad32(base, board + 10480), at = BgLoad32(base, board + 10476);
-+  if (!bg || at >= 19) return;
-+  std::string path = GuestText(base, bg + 168, true);
-+  for (int up = 0; up < 2; ++up) {  // ...\backgrounds\<place>\<place>.pam
-+    const size_t dir = path.find_last_of("\\/");
-+    if (dir == std::string::npos) return;
-+    path.resize(dir);
-+  }
-+  std::string file;
-+  for (uint32_t p = BgLoad32(base, 0x82B0FF80u + BgLoad32(base, 0x82B0FFD8u + (at + 1) % 19 * 4) * 4); *::rex::memory::GuestPtr(base, p); ++p) file += char(*::rex::memory::GuestPtr(base, p));
-+  path += "\\" + file.substr(0, file.rfind('.')) + "\\" + file;
++  const std::string path = Bj3NextBackgroundPath(base, board);
++  if (path.empty()) return;
 +  BgNext b;
 +  uint32_t still = ~0u;
 +  if (!BgGroups(ctx, base, b, path, &still)) return;
-+  REXLOG_INFO("[background] next: '{}', groups {}, {}, {}", path, int32_t(still), b.group[0], b.group[1]);
++  REXLOG_INFO("[background] next: '{}', groups {}, {}, {}; {} KB of it from memory so far", path, int32_t(still), b.group[0], b.group[1],
++              Bj3KeptAheadServed() >> 10);
++  { char t[320]; Bj3KeptAheadStats(t, sizeof t); REXLOG_INFO("[background] read ahead at the hyperspace: {}", t); }
 +  if (still != ~0u) BgAsk(ctx, base, b.streams, still);
 +  for (const uint32_t g : b.group) BgAsk(ctx, base, b.streams, g);
 +}
@@ -4929,8 +4941,11 @@ index 34beba1..b95844a 100644
 +// 1-1.4 s, the mode menu's sky behind the falling gems (seen often once c98 took the load stall away). From the board's update (82A40A50):
 +// a board, or a class, it did not update before.
 +static std::chrono::steady_clock::time_point g_bg_board_at;
++static uint32_t g_bg_board_live = 0;  // the board updated last, and when
++static std::chrono::steady_clock::time_point g_bg_board_seen;
 +void Bj3BackgroundBoard(uint32_t board, uint32_t type) {
 +  static uint32_t was = 0, was_type = 0;
++  g_bg_board_live = board, g_bg_board_seen = std::chrono::steady_clock::now();
 +  if (board == was && type == was_type) return;
 +  was = board, was_type = type;
 +  g_bg_board_at = std::chrono::steady_clock::now();
@@ -4950,8 +4965,36 @@ index 34beba1..b95844a 100644
 +  }
 +  return true;
 +}
++// 2026-12-28: the next level's background into memory while the level runs. The game reads its three groups on its main thread when the
++// hyperspace starts (~105 ms on the Vita's card, a hiccup right after the combo that filled the bar); kept reads (SDK) fetch them while the
++// card is quiet, 5 s into a level, and answer those reads. What a level did not use is let go when the next one starts.
++static void Bj3NextLevelAhead(PPCContext& ctx, uint8_t* base) {
++  static uint32_t key_board = 0, key_at = ~0u;
++  static bool done = false;
++  static std::chrono::steady_clock::time_point since;
++  const auto now = std::chrono::steady_clock::now();
++  const uint32_t board = g_bg_board_live;
++  if (!board || now - g_bg_board_seen > std::chrono::milliseconds(500) || BgPrefetchOff()) return;  // no board in play
++  const uint32_t at = BgLoad32(base, board + 10476);
++  if (board != key_board || at != key_at) {
++    if (done) { char t[320]; Bj3KeptAheadStats(t, sizeof t); REXLOG_INFO("[background] read ahead, the level is over: {}", t); Bj3KeptDropAhead(); }
++    key_board = board, key_at = at, done = false, since = now;
++    return;
++  }
++  if (done || now - since < std::chrono::seconds(5) || !BgLoad32(base, board + 10480) || at >= 19) return;
++  done = true;
++  const std::string path = Bj3NextBackgroundPath(base, board);
++  BgNext b;
++  uint32_t still = ~0u;
++  if (path.empty() || !BgGroups(ctx, base, b, path, &still)) return;
++  uint32_t kb = 0;
++  for (const uint32_t g : {still, b.group[0], b.group[1]})
++    if (g != ~0u) kb += Bj3KeptAheadGroup(GuestText(base, GroupAt(base, b.streams, g), false).c_str());
++  REXLOG_INFO("[background] the next level's '{}': {} KB read ahead", path, kb);
++}
 +// before a frame
 +static void Bj3BackgroundPrefetch(PPCContext& ctx, uint8_t* base) {
++  Bj3NextLevelAhead(ctx, base);
 +  for (auto& b : g_bg_next) {
 +    if (!b.bg || b.asked) continue;
 +    // only where there will be one: animations allowed, and this background has one (+229; a pop-up, app +904, takes that back for as long as it is open)
@@ -18935,10 +18978,10 @@ index f8bf5fa..a13136e 100644
      # is selected inside them with #if defined(__APPLE__).
 diff --git a/sdk/src/core/bj3_kept_reads.h b/sdk/src/core/bj3_kept_reads.h
 new file mode 100644
-index 0000000..6188344
+index 0000000..dfef22d
 --- /dev/null
 +++ b/sdk/src/core/bj3_kept_reads.h
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,243 @@
 +// bejeweled3-vita (apply_vita_kept_reads.py, 2026-12-19): what starting a game reads from the big data file is read before.
 +// Entering a game reads some 4.4 MB of main.rsb on the game's main thread (a pause of about a second with the card's slow
 +// first answer). The parts read after the launch are written down (ux0:data/bejeweled3/readlist.txt: "offset:bytes ...", the
@@ -18967,14 +19010,15 @@ index 0000000..6188344
 +namespace bj3_kept {
 +constexpr uint64_t kMost = 6ull << 20, kMinFile = 8ull << 20, kQuietMs = 3000;
 +constexpr const char* kList = "ux0:data/bejeweled3/readlist.txt";
-+struct Part { uint64_t at; uint64_t len; std::unique_ptr<uint8_t[]> data; bool failed = false; };
++struct Part { uint64_t at; uint64_t len; std::unique_ptr<uint8_t[]> data; bool failed = false; bool ahead = false; };  // ahead: Ahead()
 +struct State {
 +  std::mutex lock;
 +  std::vector<Part> parts;  // the latest first
 +  std::string path;
 +  bool armed = false, dirty = false, started = false;
 +  std::atomic<uint64_t> last{0};
-+  uint64_t served = 0, bytes = 0, wrong = 0;
++  uint64_t served = 0, bytes = 0, wrong = 0, ahead_bytes = 0;
++  uint64_t ahead_cross = 0, cross_at = 0, cross_len = 0, cross_part = 0, cross_part_len = 0;  // reads that overlap an ahead part without fitting in it
 +};
 +inline State& S() {
 +  static State* s = new State;  // never destroyed: its thread runs to the end
@@ -18986,12 +19030,14 @@ index 0000000..6188344
 +inline uint64_t Now() {
 +  return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 +}
-+inline void Trim(State& s) {  // lock held
++inline void Trim(State& s) {  // lock held. Ahead parts (at most 3, dropped with their level) are not counted and never cut.
 +  uint64_t sum = 0;
-+  for (size_t i = 0; i < s.parts.size(); ++i) {
-+    sum += s.parts[i].len;
-+    if (sum > kMost || i >= 64) { s.parts.resize(i); break; }
-+  }
++  size_t n = 0;
++  s.parts.erase(std::remove_if(s.parts.begin(), s.parts.end(), [&](const Part& p) {
++                  if (p.ahead) return false;
++                  sum += p.len;
++                  return sum > kMost || n++ >= 64;
++                }), s.parts.end());
 +}
 +inline void Note(State& s, uint64_t at, uint64_t len) {  // lock held: a read of the game after the launch
 +  for (auto& p : s.parts)
@@ -19072,6 +19118,9 @@ index 0000000..6188344
 +  if (s.path != path) return false;
 +  for (size_t i = 0; s.armed && i < s.parts.size(); ++i) {
 +    Part& p = s.parts[i];
++    if (p.ahead && offset < p.at + p.len && offset + bytes > p.at && (offset < p.at || offset + bytes > p.at + p.len || !p.data)) {
++      if (!s.ahead_cross++) s.cross_at = offset, s.cross_len = bytes, s.cross_part = p.at, s.cross_part_len = p.data ? p.len : 0;
++    }
 +    if (!p.data || offset < p.at || offset + bytes > p.at + p.len) continue;
 +    std::memcpy(out, p.data.get() + (offset - p.at), bytes);
 +    ++s.served;
@@ -19084,6 +19133,11 @@ index 0000000..6188344
 +        std::fclose(f);
 +      }
 +    }
++    if (p.ahead) {  // read once by the game: gone for good
++      s.ahead_bytes += bytes;
++      if (offset + bytes == p.at + p.len) s.parts.erase(s.parts.begin() + long(i));
++      return true;
++    }
 +    if (offset + bytes == p.at + p.len) p.data.reset();
 +    if (i) { Part used = std::move(p); s.parts.erase(s.parts.begin() + long(i)); s.parts.insert(s.parts.begin(), std::move(used)); }
 +    return true;
@@ -19092,6 +19146,67 @@ index 0000000..6188344
 +  if (s.armed) Note(s, offset, bytes);
 +  return false;
 +}
++// 2026-12-28: a part the game will read soon, fetched while the card is quiet like the learned ones (never written to the list).
++// The next level's background: the game reads its three groups (~0.6-0.8 MB) on its main thread when the hyperspace starts,
++// ~105 ms on the Vita's card (NATIVE_REWRITE_PLAN.md, fifth list). Off with the rest (nokeptreads.txt).
++inline void Ahead(uint64_t at, uint64_t len) {
++  if (!On() || !len || len > (2u << 20)) return;
++  State& s = S();
++  std::lock_guard<std::mutex> hold(s.lock);
++  for (const auto& p : s.parts)
++    if (at >= p.at && at + len <= p.at + p.len) return;
++  Part p{at, len, nullptr};
++  p.ahead = true;
++  s.parts.insert(s.parts.begin(), std::move(p));
++  Trim(s);
++}
++inline void DropAhead() {  // the level changed: what was not read is not wanted any more
++  State& s = S();
++  std::lock_guard<std::mutex> hold(s.lock);
++  s.parts.erase(std::remove_if(s.parts.begin(), s.parts.end(), [](const Part& p) { return p.ahead; }), s.parts.end());
++}
++// Where a group of the game's data file lies, by name (RSB v3 header, big-endian: +0x0C header size, +0x28 groups, +0x2C their
++// table, +0x30 bytes each; an entry: name (128 bytes), +128 offset, +132 size). Read once, from the file the game reads.
++inline bool GroupOf(const char* name, uint64_t* at, uint64_t* len) {
++  static std::vector<std::pair<std::string, std::pair<uint64_t, uint64_t>>> table;
++  static bool loaded = false;
++  if (!loaded) {
++    std::string path;
++    { State& s = S(); std::lock_guard<std::mutex> hold(s.lock); path = s.path; }
++    if (path.empty()) return false;  // the game has not read it yet
++    loaded = true;
++    const int fd = ::open(path.c_str(), O_RDONLY);
++    if (fd < 0) return false;
++    auto be = [](const uint8_t* b) { return uint32_t(b[0]) << 24 | uint32_t(b[1]) << 16 | uint32_t(b[2]) << 8 | b[3]; };
++    uint8_t h[0x34];
++    if (::pread(fd, h, sizeof h, 0) == ssize_t(sizeof h) && std::memcmp(h, "rsb1", 4) == 0) {
++      const uint32_t size = be(h + 0x0C), n = be(h + 0x28), first = be(h + 0x2C), each = be(h + 0x30);
++      if (size <= (4u << 20) && each >= 136 && first + uint64_t(n) * each <= size) {
++        std::unique_ptr<uint8_t[]> all(new (std::nothrow) uint8_t[size]);
++        if (all && ::pread(fd, all.get(), size, 0) == ssize_t(size))
++          for (uint32_t i = 0; i < n; ++i) {
++            const uint8_t* e = all.get() + first + uint64_t(i) * each;
++            table.emplace_back(std::string(reinterpret_cast<const char*>(e), strnlen(reinterpret_cast<const char*>(e), 128)),
++                               std::make_pair(uint64_t(be(e + 128)), uint64_t(be(e + 132))));
++          }
++      }
++    }
++    ::close(fd);
++  }
++  for (const auto& t : table)
++    if (t.first == name) { *at = t.second.first; *len = t.second.second; return true; }
++  return false;
++}
++inline uint64_t AheadServed() { State& s = S(); std::lock_guard<std::mutex> hold(s.lock); return s.ahead_bytes; }
++inline void AheadStats(char* out, size_t n) {  // 2026-12-28: why nothing was served (c112 on the Vita: 0 KB at every level change)
++  State& s = S();
++  std::lock_guard<std::mutex> hold(s.lock);
++  unsigned parts = 0, fetched = 0;
++  for (const auto& p : s.parts) if (p.ahead) ++parts, fetched += p.data ? 1 : 0;
++  std::snprintf(out, n, "ahead parts %u (%u fetched), armed %d, %llu KB served; %llu reads only partly inside (first: %llu+%llu against the part at %llu, %llu bytes fetched)",
++                parts, fetched, int(s.armed), (unsigned long long)(s.ahead_bytes >> 10), (unsigned long long)s.ahead_cross,
++                (unsigned long long)s.cross_at, (unsigned long long)s.cross_len, (unsigned long long)s.cross_part, (unsigned long long)s.cross_part_len);
++}
 +inline void Written(uint64_t file_size) {  // a big file was written to (never the game's data): nothing kept is trusted
 +  if (file_size < kMinFile) return;
 +  State& s = S();
@@ -19099,6 +19214,17 @@ index 0000000..6188344
 +  s.parts.clear();
 +}
 +}  // namespace bj3_kept
++// For the game's side (bg_prefetch_block.cpp in bejeweled3_frame_hooks.cpp). Only filesystem_posix.cpp includes this header.
++// The KB that will be read ahead (0: no such group).
++uint32_t Bj3KeptAheadGroup(const char* name) {
++  uint64_t at = 0, len = 0;
++  if (!bj3_kept::GroupOf(name, &at, &len)) return 0;
++  bj3_kept::Ahead(at, len);
++  return uint32_t(len >> 10);
++}
++void Bj3KeptDropAhead() { bj3_kept::DropAhead(); }
++uint64_t Bj3KeptAheadServed() { return bj3_kept::AheadServed(); }
++void Bj3KeptAheadStats(char* out, size_t n) { bj3_kept::AheadStats(out, n); }
 diff --git a/sdk/src/core/bj3_readahead.h b/sdk/src/core/bj3_readahead.h
 new file mode 100644
 index 0000000..6a8cd24

@@ -65,26 +65,38 @@ static bool BgPrefetchOff() {
   static const bool off = [] { std::FILE* f = std::fopen("ux0:data/bejeweled3/nobgprefetch.txt", "rb"); if (f) std::fclose(f); return f != nullptr; }();
   return off;
 }
+// The next background's file (...\backgrounds\<place>\<place>.pam) of a board: the next of the 19 in the order of 82B0FFD8 (names at
+// 82B0FF80), as the hyperspace takes it (82A35BF8). Empty: none.
+static std::string Bj3NextBackgroundPath(uint8_t* base, uint32_t board) {
+  const uint32_t bg = BgLoad32(base, board + 10480), at = BgLoad32(base, board + 10476);
+  if (!bg || at >= 19) return {};
+  std::string path = GuestText(base, bg + 168, true);
+  for (int up = 0; up < 2; ++up) {
+    const size_t dir = path.find_last_of("\\/");
+    if (dir == std::string::npos) return {};
+    path.resize(dir);
+  }
+  std::string file;
+  for (uint32_t p = BgLoad32(base, 0x82B0FF80u + BgLoad32(base, 0x82B0FFD8u + (at + 1) % 19 * 4) * 4); *::rex::memory::GuestPtr(base, p); ++p) file += char(*::rex::memory::GuestPtr(base, p));
+  return path + "\\" + file.substr(0, file.rfind('.')) + "\\" + file;
+}
+uint32_t Bj3KeptAheadGroup(const char* name);  // bj3_kept_reads.h (SDK)
+void Bj3KeptDropAhead();
+uint64_t Bj3KeptAheadServed();
+void Bj3KeptAheadStats(char* out, size_t n);
 // The hyperspace (829BC638: its state is about to change). State 1 lasts 1.6 s; the board takes its next background two states later (82A35BF8: the next of the 19
 // in the order of 82B0FFD8, names at 82B0FF80), and waited for the card there. Everything that background needs is asked for here.
 void Bj3HyperspaceState(PPCContext& ctx, uint8_t* base) {
   const uint32_t warp = ctx.r3.u32, board = BgLoad32(base, warp + 8172);
   if (ctx.r4.u32 != 1 || BgLoad32(base, warp + 172) == 1 || !board || BgPrefetchOff()) return;
-  const uint32_t bg = BgLoad32(base, board + 10480), at = BgLoad32(base, board + 10476);
-  if (!bg || at >= 19) return;
-  std::string path = GuestText(base, bg + 168, true);
-  for (int up = 0; up < 2; ++up) {  // ...\backgrounds\<place>\<place>.pam
-    const size_t dir = path.find_last_of("\\/");
-    if (dir == std::string::npos) return;
-    path.resize(dir);
-  }
-  std::string file;
-  for (uint32_t p = BgLoad32(base, 0x82B0FF80u + BgLoad32(base, 0x82B0FFD8u + (at + 1) % 19 * 4) * 4); *::rex::memory::GuestPtr(base, p); ++p) file += char(*::rex::memory::GuestPtr(base, p));
-  path += "\\" + file.substr(0, file.rfind('.')) + "\\" + file;
+  const std::string path = Bj3NextBackgroundPath(base, board);
+  if (path.empty()) return;
   BgNext b;
   uint32_t still = ~0u;
   if (!BgGroups(ctx, base, b, path, &still)) return;
-  REXLOG_INFO("[background] next: '{}', groups {}, {}, {}", path, int32_t(still), b.group[0], b.group[1]);
+  REXLOG_INFO("[background] next: '{}', groups {}, {}, {}; {} KB of it from memory so far", path, int32_t(still), b.group[0], b.group[1],
+              Bj3KeptAheadServed() >> 10);
+  { char t[320]; Bj3KeptAheadStats(t, sizeof t); REXLOG_INFO("[background] read ahead at the hyperspace: {}", t); }
   if (still != ~0u) BgAsk(ctx, base, b.streams, still);
   for (const uint32_t g : b.group) BgAsk(ctx, base, b.streams, g);
 }
@@ -102,8 +114,11 @@ void Bj3BackgroundComes(uint32_t bg) {
 // 1-1.4 s, the mode menu's sky behind the falling gems (seen often once c98 took the load stall away). From the board's update (82A40A50):
 // a board, or a class, it did not update before.
 static std::chrono::steady_clock::time_point g_bg_board_at;
+static uint32_t g_bg_board_live = 0;  // the board updated last, and when
+static std::chrono::steady_clock::time_point g_bg_board_seen;
 void Bj3BackgroundBoard(uint32_t board, uint32_t type) {
   static uint32_t was = 0, was_type = 0;
+  g_bg_board_live = board, g_bg_board_seen = std::chrono::steady_clock::now();
   if (board == was && type == was_type) return;
   was = board, was_type = type;
   g_bg_board_at = std::chrono::steady_clock::now();
@@ -123,8 +138,36 @@ bool Bj3BackgroundReady(uint8_t* base, uint32_t bg) {
   }
   return true;
 }
+// 2026-12-28: the next level's background into memory while the level runs. The game reads its three groups on its main thread when the
+// hyperspace starts (~105 ms on the Vita's card, a hiccup right after the combo that filled the bar); kept reads (SDK) fetch them while the
+// card is quiet, 5 s into a level, and answer those reads. What a level did not use is let go when the next one starts.
+static void Bj3NextLevelAhead(PPCContext& ctx, uint8_t* base) {
+  static uint32_t key_board = 0, key_at = ~0u;
+  static bool done = false;
+  static std::chrono::steady_clock::time_point since;
+  const auto now = std::chrono::steady_clock::now();
+  const uint32_t board = g_bg_board_live;
+  if (!board || now - g_bg_board_seen > std::chrono::milliseconds(500) || BgPrefetchOff()) return;  // no board in play
+  const uint32_t at = BgLoad32(base, board + 10476);
+  if (board != key_board || at != key_at) {
+    if (done) { char t[320]; Bj3KeptAheadStats(t, sizeof t); REXLOG_INFO("[background] read ahead, the level is over: {}", t); Bj3KeptDropAhead(); }
+    key_board = board, key_at = at, done = false, since = now;
+    return;
+  }
+  if (done || now - since < std::chrono::seconds(5) || !BgLoad32(base, board + 10480) || at >= 19) return;
+  done = true;
+  const std::string path = Bj3NextBackgroundPath(base, board);
+  BgNext b;
+  uint32_t still = ~0u;
+  if (path.empty() || !BgGroups(ctx, base, b, path, &still)) return;
+  uint32_t kb = 0;
+  for (const uint32_t g : {still, b.group[0], b.group[1]})
+    if (g != ~0u) kb += Bj3KeptAheadGroup(GuestText(base, GroupAt(base, b.streams, g), false).c_str());
+  REXLOG_INFO("[background] the next level's '{}': {} KB read ahead", path, kb);
+}
 // before a frame
 static void Bj3BackgroundPrefetch(PPCContext& ctx, uint8_t* base) {
+  Bj3NextLevelAhead(ctx, base);
   for (auto& b : g_bg_next) {
     if (!b.bg || b.asked) continue;
     // only where there will be one: animations allowed, and this background has one (+229; a pop-up, app +904, takes that back for as long as it is open)
